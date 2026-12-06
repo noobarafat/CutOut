@@ -1,0 +1,1258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cutout Background Remover</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE a precise work tool, calm and exact
+   IDEA a retoucher's light table: the photo on a transparency checkerboard, the workflow drawn as a metro line
+   PICTURE the photo itself, large; Overlay paints removed areas red, hover previews the object about to change
+   COLOUR white ground; blue = keep/add, red = remove/erase, amber = refine hair, green = export; night #0e1116
+   TYPE Figtree 800 for titles, Figtree for text
+   LAYOUT laptop: stage fills the left, 340px tool panel right; phone: title, stage 58svh, tools below */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#111418,#eef1f5);--mute:light-dark(#5b6470,#9aa4b2);--line:light-dark(#e2e5ea,#262c36);--well:light-dark(#eceef2,#161a21);--panel:light-dark(#ffffff,#11151b);--chip:light-dark(#f5f6f8,#1a1f27);--blue:#0a5cff;--red:#e6261f;--amber:#ffb400;--green:#00a05a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{display:flex;align-items:center;gap:12px 28px;flex-wrap:wrap;padding:12px max(16px,2vw);border-bottom:1px solid var(--line)}
+h1{font:800 32px/1.05 Figtree,system-ui,sans-serif;letter-spacing:-.02em;margin:0}
+.metro{display:flex;align-items:center;flex:1 1 380px;max-width:620px;list-style:none;margin:0;padding:0}
+.st{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;color:var(--mute);white-space:nowrap}
+.st i{width:18px;height:18px;border-radius:50%;border:4px solid var(--c);background:var(--bg);flex:none;transition:background .2s}
+.st.done i{background:var(--c)}
+.st.now{color:var(--ink)}
+.st.now i{box-shadow:0 0 0 4px color-mix(in srgb,var(--c) 28%,transparent)}
+.seg{flex:1;height:6px;border-radius:3px;background:var(--line);margin:0 10px;min-width:14px;transition:background .2s}
+.seg.done{background:var(--c)}
+.file{display:flex;align-items:center;gap:10px;margin-left:auto;font-size:14px;color:var(--mute)}
+.file span{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:760px){h1{font-size:28px}.st span{display:none}.st.now span{display:inline}.file span{display:none}.metro{order:3;flex-basis:100%;max-width:none}}
+</style>
+<header class="top">
+  <h1>Cutout</h1>
+  <ol class="metro" id="metro" aria-label="Progress">
+    <li class="st now" data-s="0" style="--c:var(--ink)"><i></i><span>Photo</span></li>
+    <li class="seg" style="--c:var(--blue)"></li>
+    <li class="st" data-s="1" style="--c:var(--blue)"><i></i><span>Auto cutout</span></li>
+    <li class="seg" style="--c:var(--red)"></li>
+    <li class="st" data-s="2" style="--c:var(--red)"><i></i><span>Fix edges</span></li>
+    <li class="seg" style="--c:var(--green)"></li>
+    <li class="st" data-s="3" style="--c:var(--green)"><i></i><span>Export</span></li>
+  </ol>
+  <div class="file"><span id="fname"></span><button class="btn ghost sm" id="newBtn" type="button">New photo</button></div>
+  <input type="file" id="fileIn" accept="image/jpeg,image/png,image/webp,image/gif,image/bmp,image/avif" hidden>
+</header>
+
+<style>
+.work{display:grid;grid-template-columns:minmax(0,1fr) 340px;min-height:0}
+.stage{position:relative;background:var(--well);min-height:0;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+#view{position:absolute;inset:0;width:100%;height:100%;display:block}
+.bar{position:absolute;display:flex;gap:2px;padding:3px;background:color-mix(in srgb,var(--panel) 94%,transparent);border:1px solid var(--line);border-radius:12px;z-index:2}
+.bar[hidden]{display:none}
+.vb{top:12px;left:12px}.bgb{top:12px;right:12px}.zb{bottom:12px;left:12px;align-items:center}
+.sb{min-height:38px;min-width:38px;padding:0 12px;border:0;border-radius:9px;background:transparent;font-weight:600;font-size:14px}
+.sb[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.sb:hover:not([aria-pressed=true]){background:var(--chip)}
+.sw{width:38px;padding:0;display:grid;place-items:center}
+.sw b{width:22px;height:22px;border-radius:50%;border:1px solid var(--line);display:block}
+.sw[aria-pressed=true]{background:var(--chip);box-shadow:inset 0 0 0 2px var(--ink)}
+#zl{min-width:58px;text-align:center;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+@media(pointer:coarse){.sb{min-height:44px;min-width:44px}.sw{width:44px}}
+@media(max-width:600px){.bgb{top:auto;bottom:12px}#zIn,#zOut,.sw:last-child{display:none}.sw{width:38px;min-width:38px}#zl{min-width:48px}}
+.drop{position:absolute;inset:0;display:grid;place-items:center;padding:24px;z-index:1}
+.drop[hidden]{display:none}
+.card{display:grid;justify-items:center;gap:14px;text-align:center;max-width:460px}
+.card svg{width:min(100%,400px);height:auto;display:block}
+.card h2{font:800 28px/1.1 Figtree,system-ui,sans-serif;letter-spacing:-.02em;margin:6px 0 0}
+.card p{margin:0;color:var(--mute);font-size:15px}
+.stage.over .drop .card{outline:3px dashed var(--blue);outline-offset:14px;border-radius:12px}
+.status{position:absolute;left:50%;bottom:66px;transform:translateX(-50%);width:min(440px,calc(100% - 32px));background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px 12px;font-size:14px;font-weight:600;z-index:3}
+.status[hidden],.toast[hidden]{display:none}
+.meter{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:8px}
+.meter b{display:block;height:100%;width:0;background:var(--blue);border-radius:3px}
+.meter.ind b{width:34%;animation:slide 1.1s ease-in-out infinite}
+@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
+.toast{position:absolute;left:50%;top:64px;transform:translateX(-50%);max-width:calc(100% - 32px);background:var(--ink);color:var(--bg);border-radius:10px;padding:9px 14px;font-size:14px;font-weight:600;z-index:4}
+</style>
+<main class="work">
+  <section class="stage" id="stage" aria-label="Photo editor">
+    <canvas id="view"></canvas>
+    <div class="bar vb" id="viewBar" role="group" aria-label="View" hidden>
+      <button class="sb" data-view="result" aria-pressed="true" type="button">Result</button>
+      <button class="sb" data-view="overlay" aria-pressed="false" type="button">Overlay</button>
+      <button class="sb" data-view="original" aria-pressed="false" type="button">Original</button>
+    </div>
+    <div class="bar bgb" id="bgBar" role="group" aria-label="Preview background" hidden>
+      <button class="sb sw" data-bg="checker" aria-pressed="true" title="Transparent" type="button"><b style="background:repeating-conic-gradient(#cfd3d9 0 25%,#fff 0 50%) 0 0/10px 10px"></b></button>
+      <button class="sb sw" data-bg="#ffffff" aria-pressed="false" title="White" type="button"><b style="background:#fff"></b></button>
+      <button class="sb sw" data-bg="#000000" aria-pressed="false" title="Black" type="button"><b style="background:#000"></b></button>
+      <button class="sb sw" data-bg="#00b140" aria-pressed="false" title="Green screen" type="button"><b style="background:#00b140"></b></button>
+      <button class="sb sw" data-bg="#e6261f" aria-pressed="false" title="Red" type="button"><b style="background:#e6261f"></b></button>
+    </div>
+    <div class="bar zb" id="zoomBar" hidden>
+      <button class="sb" id="zOut" aria-label="Zoom out" type="button">−</button>
+      <span id="zl">100%</span>
+      <button class="sb" id="zIn" aria-label="Zoom in" type="button">+</button>
+      <button class="sb" id="zFit" type="button">Fit</button>
+      <button class="sb" id="z1" type="button">1:1</button>
+    </div>
+    <div class="drop" id="drop">
+      <div class="card">
+        <svg viewBox="0 0 400 260" role="img" aria-label="A photo with its background replaced by transparency">
+          <defs>
+            <pattern id="chk" width="20" height="20" patternUnits="userSpaceOnUse"><rect width="20" height="20" fill="#fff"/><rect width="10" height="10" fill="#dfe2e7"/><rect x="10" y="10" width="10" height="10" fill="#dfe2e7"/></pattern>
+            <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9cc2ff"/><stop offset="1" stop-color="#e8f0ff"/></linearGradient>
+            <linearGradient id="pot" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff5a4f"/><stop offset=".55" stop-color="#e6261f"/><stop offset="1" stop-color="#b3150f"/></linearGradient>
+            <clipPath id="frame"><rect width="400" height="260" rx="16"/></clipPath>
+            <clipPath id="left"><rect width="200" height="260"/></clipPath>
+            <g id="leaf"><path d="M0 0 C 18 -22 52 -30 78 -22 C 58 -2 26 8 0 0Z"/></g>
+          </defs>
+          <g clip-path="url(#frame)">
+            <rect width="400" height="260" fill="url(#chk)"/>
+            <g clip-path="url(#left)">
+              <rect width="400" height="260" fill="url(#sky)"/>
+              <ellipse cx="60" cy="250" rx="170" ry="70" fill="#7fb36a"/>
+              <ellipse cx="250" cy="262" rx="210" ry="56" fill="#5f9a4f"/>
+              <circle cx="58" cy="54" r="22" fill="#ffd25e"/>
+            </g>
+            <ellipse cx="200" cy="232" rx="58" ry="9" fill="#000" opacity=".16"/>
+            <g fill="#00a05a">
+              <use href="#leaf" transform="translate(198 150) rotate(-120) scale(1.05)"/>
+              <use href="#leaf" transform="translate(200 150) rotate(-60) scale(1.05)"/>
+              <use href="#leaf" transform="translate(196 156) rotate(-160) scale(.85)"/>
+              <use href="#leaf" transform="translate(204 156) rotate(-20) scale(.85)"/>
+              <use href="#leaf" transform="translate(200 146) rotate(-90) scale(1.2)"/>
+            </g>
+            <g fill="#3ccf86" opacity=".55">
+              <use href="#leaf" transform="translate(200 150) rotate(-60) scale(.6)"/>
+              <use href="#leaf" transform="translate(200 146) rotate(-90) scale(.7)"/>
+            </g>
+            <path d="M158 156 H242 L232 230 H168Z" fill="url(#pot)"/>
+            <rect x="150" y="148" width="100" height="18" rx="4" fill="#ff4a3d"/>
+            <rect x="150" y="160" width="100" height="6" fill="#b3150f" opacity=".5"/>
+            <line x1="200" y1="0" x2="200" y2="260" stroke="#111418" stroke-width="3"/>
+            <circle cx="200" cy="130" r="15" fill="#111418"/>
+            <path d="M193 130 l-5 -5 v10z M207 130 l5 -5 v10z" fill="#fff"/>
+          </g>
+        </svg>
+        <h2>Drop a photo to start</h2>
+        <p>Or paste one, or choose a file. JPG, PNG or WebP at any size. It is processed in your browser and never uploaded.</p>
+        <button class="btn blue" id="pickBtn" type="button">Choose photo</button>
+      </div>
+    </div>
+    <div class="status" id="status" hidden><div id="stText">Working…</div><div class="meter" id="meter"><b id="mbar"></b></div></div>
+    <div class="toast" id="toast" role="status" hidden></div>
+  </section>
+
+<style>
+.panel{border-left:1px solid var(--line);overflow-y:auto;padding:18px 20px 28px;display:grid;gap:26px;align-content:start;background:var(--panel)}
+.panel h2{display:flex;align-items:center;gap:10px;font:800 19px/1.2 Figtree,system-ui,sans-serif;margin:0 0 12px}
+.panel h2 i{width:14px;height:14px;border-radius:50%;background:var(--c);flex:none}
+.note{margin:10px 0 0;color:var(--mute);font-size:14px}
+.btn{min-height:44px;padding:0 18px;border-radius:10px;border:0;font-weight:700;font-size:16px;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.btn.sm{min-height:36px;font-size:14px;padding:0 12px}
+.btn.wide{width:100%}
+.btn.blue{background:var(--blue);color:#fff}
+.btn.green{background:var(--green);color:#fff}
+.btn.ghost{background:transparent;border:1.5px solid var(--line)}
+.btn.ghost:hover{background:var(--chip)}
+.btn:disabled{opacity:.42;cursor:not-allowed}
+.tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tool{min-height:70px;display:grid;justify-items:center;align-content:center;gap:4px;padding:6px 4px;border:1.5px solid var(--line);border-radius:12px;background:var(--chip);font-weight:600;font-size:13px;line-height:1.2;text-align:center}
+.tool svg{width:24px;height:24px;fill:none;stroke:var(--c);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.tool[aria-pressed=true]{border-color:var(--c);background:color-mix(in srgb,var(--c) 12%,var(--panel));box-shadow:inset 0 0 0 1px var(--c)}
+.tool:disabled{opacity:.42;cursor:not-allowed}
+.opt{margin-top:14px;display:grid;gap:12px}
+.opt[hidden]{display:none}
+.lab{display:flex;justify-content:space-between;align-items:baseline;font-size:14px;font-weight:600}
+.lab output{color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap}
+.segs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;padding:3px;background:var(--chip);border-radius:10px;margin-top:6px}
+.segs .sb{min-height:36px;padding:0 4px;font-size:13px}
+.segs.q2{grid-template-columns:repeat(2,minmax(0,1fr));margin:6px 0 12px}
+.note.strong{color:var(--ink);font-weight:600}
+input[type=range]{width:100%;height:28px;margin:4px 0 0;accent-color:var(--ink);background:transparent}
+.hint{margin:0;font-size:14px;color:var(--mute)}
+.sw2{display:flex;gap:12px;align-items:flex-start;cursor:pointer;font-size:14px}
+.sw2 input{appearance:none;-webkit-appearance:none;width:44px;height:26px;border-radius:13px;background:var(--line);position:relative;flex:none;margin:0;cursor:pointer;transition:background .15s}
+.sw2 input::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .15s}
+.sw2 input:checked{background:var(--amber)}
+.sw2 input:checked::after{transform:translateX(18px)}
+.sw2 b{display:block;font-weight:600;font-size:15px}
+.sw2 span{color:var(--mute)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row .btn{flex:1}
+.facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;margin:14px 0 0;font-size:14px}
+.facts dt{color:var(--mute)}
+.facts dd{margin:0;font-weight:600;text-align:right;overflow-wrap:anywhere}
+details{font-size:14px;border-top:1px solid var(--line);padding-top:14px}
+summary{font-weight:700;cursor:pointer}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin-top:10px}
+kbd{font:600 12px/1 Figtree,system-ui,sans-serif;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:3px 6px;background:var(--chip);white-space:nowrap}
+.credit{font-size:13px;color:var(--mute);margin:0}
+@media(max-width:760px){
+  body{display:block;overflow:auto}
+  .work{grid-template-columns:minmax(0,1fr)}
+  .stage{height:58svh;min-height:340px}
+  .panel{border-left:0;border-top:1px solid var(--line);overflow:visible;padding:18px 16px 40px}
+  .status{bottom:62px}
+}
+</style>
+  <aside class="panel" id="panel">
+    <section style="--c:var(--blue)">
+      <h2><i></i>Auto cutout</h2>
+      <div id="qualityBox"><div class="lab">Quality</div>
+      <div class="segs q2" role="group" aria-label="Quality">
+        <button class="sb" data-q="birefnet" aria-pressed="false" type="button">Best</button>
+        <button class="sb" data-q="rmbg" aria-pressed="false" type="button">Fast</button>
+      </div></div>
+      <button class="btn blue wide" id="autoBtn" type="button" disabled>Remove background</button>
+      <p class="note" id="engineNote">Checking your device…</p>
+      <p class="note strong" id="lastRun" hidden></p>
+    </section>
+
+    <section style="--c:var(--red)">
+      <h2><i></i>Fix anything it missed</h2>
+      <div class="tools" role="group" aria-label="Tools">
+        <button class="tool" data-tool="add" style="--c:var(--blue)" aria-pressed="true" type="button" disabled><svg viewBox="0 0 24 24"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4M12 8v8M8 12h8"/></svg>Add object</button>
+        <button class="tool" data-tool="remove" style="--c:var(--red)" aria-pressed="false" type="button" disabled><svg viewBox="0 0 24 24"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4M8 12h8"/></svg>Remove object</button>
+        <button class="tool" data-tool="refine" style="--c:var(--amber)" aria-pressed="false" type="button" disabled><svg viewBox="0 0 24 24"><path d="M6 20c2-6 1-11-1-16M11 20c1-5 2-9 6-14M16 20c0-3 1-6 4-9M3 13c3 0 5 1 6 3"/></svg>Refine hair</button>
+        <button class="tool" data-tool="keep" style="--c:var(--blue)" aria-pressed="false" type="button" disabled><svg viewBox="0 0 24 24"><path d="M14 4l6 6-9 9H5v-6z"/><path d="M12 6l6 6"/></svg>Keep brush</button>
+        <button class="tool" data-tool="erase" style="--c:var(--red)" aria-pressed="false" type="button" disabled><svg viewBox="0 0 24 24"><path d="M9 20h11M5 15l8-8 6 6-5 5H8z"/><path d="M9 11l6 6"/></svg>Erase brush</button>
+        <button class="tool" data-tool="move" style="--c:var(--ink)" aria-pressed="false" type="button" disabled><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg>Move</button>
+      </div>
+
+      <div class="opt" id="samOpt">
+        <div>
+          <div class="lab">Selection size</div>
+          <div class="segs" role="group" aria-label="Selection size">
+            <button class="sb" data-pick="best" aria-pressed="true" type="button">Best</button>
+            <button class="sb" data-pick="small" aria-pressed="false" type="button">Small</button>
+            <button class="sb" data-pick="medium" aria-pressed="false" type="button">Medium</button>
+            <button class="sb" data-pick="large" aria-pressed="false" type="button">Large</button>
+          </div>
+        </div>
+        <p class="hint" id="samHint">Point at a part the AI missed to preview it, then click to add it back.</p>
+      </div>
+
+      <div class="opt" id="brushOpt" hidden>
+        <label><span class="lab">Brush size <output id="sizeOut">40 px</output></span><input type="range" id="size" min="4" max="300" value="40"></label>
+        <label><span class="lab">Softness <output id="softOut">50%</output></span><input type="range" id="soft" min="0" max="100" value="50"></label>
+        <p class="hint" id="brushHint">Paint over hair or fur edges. The brush fits the cutout to the strands under it.</p>
+      </div>
+
+      <div class="opt">
+        <label class="sw2"><input type="checkbox" id="snap" checked><span><b>Snap edges to the photo</b><span>Fits AI edges to fine detail at full resolution.</span></span></label>
+        <div class="row">
+          <button class="btn ghost" id="undoBtn" type="button" disabled>Undo</button>
+          <button class="btn ghost" id="redoBtn" type="button" disabled>Redo</button>
+        </div>
+        <p class="hint">To check edges, switch to Overlay (removed areas turn red), then try black and white backgrounds to find leftover halos.</p>
+      </div>
+    </section>
+
+    <section style="--c:var(--green)">
+      <h2><i></i>Export</h2>
+      <div class="row">
+        <button class="btn green" id="pngBtn" type="button" disabled>Download PNG</button>
+        <button class="btn ghost" id="maskBtn" type="button" disabled>Mask</button>
+      </div>
+      <dl class="facts">
+        <dt>Size</dt><dd id="fSize">–</dd>
+        <dt>Kept pixels</dt><dd>Identical to the original</dd>
+        <dt>Format</dt><dd>PNG, lossless, transparent</dd>
+        <dt>Colour profile</dt><dd id="fIcc">–</dd>
+      </dl>
+    </section>
+
+    <details>
+      <summary>Keyboard shortcuts</summary>
+      <div class="keys">
+        <kbd>A</kbd><span>Add object</span>
+        <kbd>X</kbd><span>Remove object</span>
+        <kbd>F</kbd><span>Refine hair</span>
+        <kbd>B</kbd><span>Keep brush</span>
+        <kbd>E</kbd><span>Erase brush</span>
+        <kbd>V</kbd><span>Move, or hold Space</span>
+        <kbd>[ ]</kbd><span>Brush smaller or larger</span>
+        <kbd>O</kbd><span>Overlay on or off</span>
+        <kbd>0</kbd><span>Fit to screen</span>
+        <kbd>1</kbd><span>Zoom 1:1</span>
+        <kbd>Ctrl Z</kbd><span>Undo (add Shift to redo)</span>
+      </div>
+    </details>
+    <p class="credit">Models: BiRefNet (MIT licence) for Best, RMBG-1.4 by BRIA AI (free for non-commercial use) for Fast, and MobileSAM (Apache 2.0) for click-select. Everything runs on your device; models are stored after the first download.</p>
+  </aside>
+</main>
+
+<style>
+.dlg{position:fixed;inset:0;background:rgba(10,12,16,.6);display:grid;place-items:center;padding:16px;z-index:10}
+.dlg[hidden]{display:none}
+.dlg>div{background:var(--panel);border-radius:14px;padding:18px;max-width:min(560px,100%);max-height:calc(100% - 32px);display:grid;gap:12px;grid-template-rows:auto minmax(0,1fr) auto}
+.dlg h2{margin:0;font:800 20px/1.2 Figtree,system-ui,sans-serif}
+.dlg img{max-width:100%;max-height:52vh;object-fit:contain;background:repeating-conic-gradient(#d9dce1 0 25%,#fff 0 50%) 0 0/16px 16px;border-radius:8px;justify-self:center}
+.dlg p{margin:0;font-size:14px;color:var(--mute)}
+</style>
+<div class="dlg" id="dlg" hidden>
+  <div role="dialog" aria-modal="true" aria-labelledby="dlgT">
+    <h2 id="dlgT">Save your image</h2>
+    <img id="dlgImg" alt="Exported image">
+    <p id="dlgP">This view cannot start downloads. Right-click the image (or press and hold on a phone) and choose Save image.</p>
+    <button class="btn ghost" id="dlgClose" type="button">Close</button>
+  </div>
+</div>
+
+<script>
+{
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+// Runtimes and models shipped with this page, packed losslessly into greyscale PNGs (the host serves images).
+const PACKS = {"birefnet": {"files": ["models/birefnet.0.png", "models/birefnet.1.png", "models/birefnet.2.png", "models/birefnet.3.png"], "lengths": [31000000, 31000000, 31000000, 8242203], "bytes": 82250870, "total": 101242203}, "samEnc": {"files": ["models/msam-enc.0.png"], "lengths": [16725433], "bytes": 10857266, "total": 16725433}, "samDec": {"files": ["models/msam-dec.0.png"], "lengths": [8388240], "bytes": 7630031, "total": 8388240}, "rtWasm": {"files": ["models/rt-cpu.0.png"], "lengths": [14848852], "bytes": 3804808, "total": 14848852}, "rtGpu": {"files": ["models/rt-gpu.0.png"], "lengths": [28747738], "bytes": 7124151, "total": 28747738}, "rmbg": {"files": ["models/rmbg.0.png", "models/rmbg.1.png", "models/rmbg.2.png"], "lengths": [31000000, 31000000, 26165117], "bytes": 82032299, "total": 88165117}};
+
+const stageEl = $('#stage'), cv = $('#view'), cx = cv.getContext('2d');
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const mb = (b) => (b / 1e6).toFixed(b < 1e7 ? 1 : 0);
+
+// ---------- state ----------
+let W = 0, H = 0, raw = null, mask = null, ps = 1, pw = 0, ph = 0;
+let srcC, srcX, maskC, maskX, cutC, cutX, strokeC, strokeX;
+let icc = null, fileName = '', imageToken = 0, hasCut = false, exported = false, busy = false;
+let zoom = 1, ox = 0, oy = 0, fitZ = 1, userZoomed = false, dpr = 1;
+let view = 'result', bg = 'checker', tool = 'add', brushPx = 40, soft = 0.5, snapOn = true, pick = 'best';
+let hist = [], fut = [], histBytes = 0;
+let stroke = null, drag = null, pinch = null, spaceDown = false, cursor = null;
+const ptrs = new Map();
+const tmpC = mk(1, 1), tmpX = tmpC.getContext('2d');
+const hoverC = mk(256, 256), hoverX = hoverC.getContext('2d');
+const sam = { state: 'none', rs: 1, rw: 0, rh: 0, inflight: false, next: null, last: null, show: false, promise: null };
+
+// ---------- status, toast ----------
+let toastT = 0;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3800); }
+function showStatus(text, frac) {
+  $('#status').hidden = false; $('#stText').textContent = text;
+  const m = $('#meter'), b = $('#mbar');
+  if (frac == null) { m.classList.add('ind'); b.style.width = ''; } else { m.classList.remove('ind'); b.style.width = (clamp(frac, 0, 1) * 100).toFixed(1) + '%'; }
+}
+function hideStatus() { $('#status').hidden = true; }
+
+// ---------- engine: GPU when the browser offers WebGPU, otherwise CPU ----------
+const abs = (f) => new URL(f, document.baseURI).href;
+const LABEL = { birefnet: 'Best model', rmbg: 'Fast model', samEnc: 'click-select model', samDec: 'click-select model', runtime: 'AI engine' };
+const spec = (k) => { const m = PACKS[k]; return { ...m, files: m.files.map(abs), key: abs('cache/' + k + '.bin?v2'), name: k, label: LABEL[k] || 'AI engine', prep: k === 'birefnet' ? 'imagenet' : 'half', logits: k === 'birefnet', cpuOnly: false }; };
+const engine = { backend: null, gpu: '', fallback: false, quality: null };
+const engineReady = (async () => {
+  try {
+    if (navigator.gpu) {
+      const a = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      if (a) { engine.backend = 'webgpu'; engine.gpu = (a.info && (a.info.description || a.info.vendor)) || ''; return; }
+    }
+  } catch (e) { /* no GPU access */ }
+  engine.backend = 'wasm';
+})();
+const runtimeSpec = () => spec(engine.backend === 'webgpu' ? 'rtGpu' : 'rtWasm');
+const gpuOn = () => engine.backend === 'webgpu' && !engine.fallback;
+const model = () => (gpuOn() ? 'birefnet' : engine.quality || 'rmbg');
+
+// ---------- two workers: cutout and click-select run side by side ----------
+function makeWorker(name) {
+  const w = { name, worker: null, seq: 0, pend: new Map() };
+  w.get = () => {
+    if (!w.worker) {
+      w.worker = new Worker(abs('worker.js'), { type: 'module' });
+      w.worker.onmessage = (ev) => {
+        const m = ev.data;
+        if (m.type === 'progress') { if (w === MW || !autoRunning) showStatus('Downloading ' + (LABEL[m.tag] || 'AI engine') + ' · ' + mb(m.got) + ' of ' + mb(m.total) + ' MB', m.got / m.total); }
+        else if (m.type === 'stage') { if (w === MW || !autoRunning) showStatus(m.text + '…', null); }
+        else if (m.type === 'fallback') { if (w === MW) { engine.fallback = true; engineNote(); toast('Your GPU could not run this model, so it is running on the CPU.'); } }
+        else if (m.type === 'done' || m.type === 'error') {
+          const p = w.pend.get(m.id); if (!p) return; w.pend.delete(m.id);
+          if (m.type === 'done') p.res(m.result); else p.rej(new Error(m.message));
+        }
+      };
+      w.worker.onerror = () => {
+        for (const p of w.pend.values()) p.rej(new Error('The AI engine could not start in this browser. Try a recent Chrome, Edge, Firefox or Safari.'));
+        w.pend.clear(); w.worker = null; w.initP = null; if (w === SW) sam.state = 'none';
+      };
+    }
+    return w.worker;
+  };
+  w.call = (cmd, args, transfer) => new Promise((res, rej) => { const id = ++w.seq; w.pend.set(id, { res, rej }); w.get().postMessage({ id, cmd, args }, transfer || []); });
+  w.init = async () => { await engineReady; if (!w.initP) { w.initP = w.call('init', { backend: engine.backend, runtime: runtimeSpec() }); w.initP.catch(() => { w.initP = null; }); } return w.initP; };
+  return w;
+}
+const MW = makeWorker('cutout'), SW = makeWorker('select');
+let autoRunning = false;
+
+// Start loading the engine as soon as someone shows they are about to use it, so the download overlaps with picking a photo.
+const warmP = {};
+function warmCutout() {
+  const k = model();
+  if (!warmP[k]) { warmP[k] = (async () => { await MW.init(); return MW.call('warm', { spec: spec(k) }); })(); warmP[k].catch(() => { delete warmP[k]; }); }
+  return warmP[k];
+}
+let samWarmP = null;
+function warmSelect() {
+  if (!samWarmP) { samWarmP = (async () => { await SW.init(); return SW.call('samWarm', { enc: spec('samEnc'), dec: spec('samDec') }); })(); samWarmP.catch(() => { samWarmP = null; }); }
+  return samWarmP;
+}
+function intent() {
+  if (intent.done) return; intent.done = true;
+  // Cutout first; click-select starts once the cutout model is on the device so the two don't share bandwidth.
+  warmCutout().catch(() => {}).finally(() => {
+    if (!busy && !autoRunning && sam.state !== 'loading') hideStatus();
+    warmSelect().catch(() => {}).finally(() => { if (!busy && !autoRunning && sam.state !== 'loading') hideStatus(); });
+  });
+}
+
+// ---------- downloads ----------
+let DL = null;
+const dlReady = (async () => { try { DL = (await window.claude?.use?.('downloads')) || null; } catch (e) { DL = null; } })();
+
+// ---------- colour profile ----------
+const str = (b, o, n) => { let s = ''; for (let i = 0; i < n && o + i < b.length; i++) s += String.fromCharCode(b[o + i]); return s; };
+function readICC(b) {
+  try {
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    if (b[0] === 0xff && b[1] === 0xd8) {
+      let p = 2; const parts = [];
+      while (p + 4 < b.length) {
+        if (b[p] !== 0xff) break;
+        const m = b[p + 1];
+        if (m === 0xff) { p++; continue; }
+        if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { p += 2; continue; }
+        if (m === 0xda || m === 0xd9) break;
+        const len = dv.getUint16(p + 2);
+        if (m === 0xe2 && len > 16 && str(b, p + 4, 11) === 'ICC_PROFILE') parts.push({ seq: b[p + 16], data: b.subarray(p + 18, p + 2 + len) });
+        p += 2 + len;
+      }
+      if (!parts.length) return null;
+      parts.sort((a, c) => a.seq - c.seq);
+      const total = parts.reduce((s, x) => s + x.data.length, 0), out = new Uint8Array(total);
+      let o = 0; for (const x of parts) { out.set(x.data, o); o += x.data.length; }
+      return { raw: out };
+    }
+    if (b[0] === 0x89 && str(b, 1, 3) === 'PNG') {
+      let p = 8;
+      while (p + 8 <= b.length) {
+        const len = dv.getUint32(p), t = str(b, p + 4, 4);
+        if (t === 'iCCP') { const d = b.subarray(p + 8, p + 8 + len); let z = 0; while (z < 80 && d[z] !== 0) z++; return { zlib: d.slice(z + 2) }; }
+        if (t === 'IDAT' || t === 'IEND') break;
+        p += 12 + len;
+      }
+      return null;
+    }
+    if (str(b, 0, 4) === 'RIFF' && str(b, 8, 4) === 'WEBP') {
+      let p = 12;
+      while (p + 8 <= b.length) {
+        const t = str(b, p, 4), len = dv.getUint32(p + 4, true);
+        if (t === 'ICCP') return { raw: b.slice(p + 8, p + 8 + len) };
+        p += 8 + len + (len & 1);
+      }
+    }
+  } catch (e) { /* no profile */ }
+  return null;
+}
+function iccName(p) {
+  try {
+    const dv = new DataView(p.buffer, p.byteOffset, p.byteLength), n = dv.getUint32(128);
+    for (let i = 0; i < n && i < 100; i++) {
+      const o = 132 + i * 12;
+      if (str(p, o, 4) !== 'desc') continue;
+      const off = dv.getUint32(o + 4), type = str(p, off, 4);
+      if (type === 'desc') return str(p, off + 12, Math.min(60, dv.getUint32(off + 8) - 1));
+      if (type === 'mluc') { const rl = dv.getUint32(off + 20), ro = dv.getUint32(off + 24); let s = ''; for (let k = 0; k < rl && k < 120; k += 2) s += String.fromCharCode(dv.getUint16(off + ro + k)); return s; }
+    }
+  } catch (e) { /* unnamed */ }
+  return '';
+}
+const streamBytes = async (bytes, ts) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(ts)).arrayBuffer());
+
+// ---------- open a photo ----------
+async function openFile(file, opts) {
+  if (!file || busy) return;
+  intent();
+  setBusy(true); showStatus('Opening photo…', null); await frame();
+  let opened = false;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let bmp;
+    try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image', colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); }
+    catch (e) { throw new Error("This browser can't open that file. Try a JPG, PNG or WebP."); }
+    const w = bmp.width, h = bmp.height;
+    if (w * h > 64e6 || w > 16384 || h > 16384) { bmp.close?.(); throw new Error('That photo is over 64 megapixels. Please use a smaller one.'); }
+    // Exact pixels, read in strips so very large photos work on phones too.
+    const data = new Uint8ClampedArray(w * h * 4);
+    const rows = Math.max(1, Math.min(h, Math.floor(4e6 / w)));
+    const c = mk(w, rows), x = c.getContext('2d', { willReadFrequently: true });
+    x.imageSmoothingEnabled = false;
+    for (let y0 = 0; y0 < h; y0 += rows) {
+      const hh = Math.min(rows, h - y0);
+      x.clearRect(0, 0, w, rows); x.drawImage(bmp, 0, y0, w, hh, 0, 0, w, hh);
+      data.set(x.getImageData(0, 0, w, hh).data, y0 * w * 4);
+    }
+    c.width = c.height = 1;
+    let disp = null;
+    try { disp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { disp = null; }
+
+    imageToken++; sam.state = 'none'; sam.last = null; sam.show = false; sam.promise = null;
+    if (SW.worker) SW.call('clearSam').catch(() => {});
+    W = w; H = h; raw = data; mask = new Uint8Array(W * H).fill(255);
+    hasCut = false; exported = false; hist = []; fut = []; histBytes = 0;
+    ps = Math.min(1, 4096 / Math.max(W, H), Math.sqrt(12e6 / (W * H)));
+    pw = Math.max(1, Math.round(W * ps)); ph = Math.max(1, Math.round(H * ps));
+    srcC = mk(pw, ph); srcX = srcC.getContext('2d'); srcX.imageSmoothingQuality = 'high';
+    srcX.drawImage(disp || bmp, 0, 0, pw, ph);
+    disp?.close?.(); bmp.close?.();
+    maskC = mk(pw, ph); maskX = maskC.getContext('2d');
+    cutC = mk(pw, ph); cutX = cutC.getContext('2d');
+    strokeC = mk(pw, ph); strokeX = strokeC.getContext('2d');
+    fileName = file.name || 'photo';
+    icc = readICC(bytes);
+    $('#fname').textContent = fileName;
+    $('#fSize').textContent = W.toLocaleString() + ' × ' + H.toLocaleString() + ' px';
+    $('#fIcc').textContent = icc ? 'Embedded' : 'sRGB';
+    if (icc) {
+      (async () => {
+        const p = icc.raw || await streamBytes(icc.zlib, new DecompressionStream('deflate'));
+        const n = iccName(p).trim();
+        if (n) $('#fIcc').textContent = 'Embedded (' + n.slice(0, 40) + ')';
+      })().catch(() => {});
+    }
+    updatePreview(0, 0, W, H);
+    userZoomed = false; fit();
+    $('#drop').hidden = true;
+    for (const id of ['#viewBar', '#bgBar', '#zoomBar']) $(id).hidden = false;
+    setView('result'); updateUI(); opened = true;
+  } catch (e) { toast(e.message); }
+  finally { setBusy(false); hideStatus(); }
+  if (!opened || (opts && opts.manual)) return;
+  // Start straight away: the cutout runs now, and click-select prepares alongside it when the device has cores to spare.
+  const parallel = engine.backend === 'webgpu' || (navigator.hardwareConcurrency || 2) >= 4;
+  if (parallel) ensureSam();
+  await runAuto();
+  if (!parallel) ensureSam();
+}
+
+// ---------- preview canvases ----------
+function updatePreview(x0, y0, x1, y1) {
+  const px0 = clamp(Math.floor(x0 * ps), 0, pw), py0 = clamp(Math.floor(y0 * ps), 0, ph);
+  const px1 = clamp(Math.ceil(x1 * ps), 0, pw), py1 = clamp(Math.ceil(y1 * ps), 0, ph);
+  const w = px1 - px0, h = py1 - py0;
+  if (w <= 0 || h <= 0) return;
+  const id = maskX.createImageData(w, h), d = id.data, inv = 1 / ps;
+  for (let y = 0, i = 3; y < h; y++) {
+    const row = Math.min(H - 1, ((py0 + y + 0.5) * inv) | 0) * W;
+    for (let x = 0; x < w; x++, i += 4) d[i] = mask[row + Math.min(W - 1, ((px0 + x + 0.5) * inv) | 0)];
+  }
+  maskX.putImageData(id, px0, py0);
+  // destination-in clears everything outside what it draws, so confine it to this rectangle.
+  cutX.save(); cutX.beginPath(); cutX.rect(px0, py0, w, h); cutX.clip();
+  cutX.clearRect(px0, py0, w, h);
+  cutX.drawImage(srcC, px0, py0, w, h, px0, py0, w, h);
+  cutX.globalCompositeOperation = 'destination-in';
+  cutX.drawImage(maskC, px0, py0, w, h, px0, py0, w, h);
+  cutX.restore();
+  requestRender();
+}
+
+// ---------- rendering ----------
+let rq = 0;
+function requestRender() { if (!rq) rq = requestAnimationFrame(() => { rq = 0; render(); }); }
+let checkerPat = null, checkerDark = null;
+function checker() {
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.dataset.theme !== 'light' || document.documentElement.dataset.theme === 'dark';
+  if (checkerPat && checkerDark === dark) return checkerPat;
+  const t = mk(16, 16), x = t.getContext('2d');
+  x.fillStyle = dark ? '#2b3039' : '#ffffff'; x.fillRect(0, 0, 16, 16);
+  x.fillStyle = dark ? '#20242b' : '#dfe2e7'; x.fillRect(0, 0, 8, 8); x.fillRect(8, 8, 8, 8);
+  checkerDark = dark; checkerPat = cx.createPattern(t, 'repeat'); return checkerPat;
+}
+function render() {
+  const cw = cv.width, ch = cv.height;
+  cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, cw, ch);
+  if (!W) return;
+  const sx = ox * dpr, sy = oy * dpr, sw = W * zoom * dpr, sh = H * zoom * dpr;
+  const k = (zoom / ps) * dpr;
+  if (view === 'result') {
+    cx.fillStyle = bg === 'checker' ? checker() : bg;
+    cx.fillRect(Math.round(sx), Math.round(sy), Math.round(sw), Math.round(sh));
+  }
+  cx.setTransform(k, 0, 0, k, sx, sy);
+  cx.imageSmoothingEnabled = zoom * dpr / ps < 3; cx.imageSmoothingQuality = 'high';
+  if (view === 'result') cx.drawImage(cutC, 0, 0);
+  else cx.drawImage(srcC, 0, 0);
+  if (view === 'overlay') {
+    if (tmpC.width !== cw || tmpC.height !== ch) { tmpC.width = cw; tmpC.height = ch; }
+    tmpX.setTransform(1, 0, 0, 1, 0, 0); tmpX.clearRect(0, 0, cw, ch);
+    tmpX.globalCompositeOperation = 'source-over'; tmpX.fillStyle = '#e6261f'; tmpX.fillRect(sx, sy, sw, sh);
+    tmpX.globalCompositeOperation = 'destination-out';
+    tmpX.setTransform(k, 0, 0, k, sx, sy); tmpX.imageSmoothingEnabled = cx.imageSmoothingEnabled;
+    tmpX.drawImage(maskC, 0, 0);
+    tmpX.globalCompositeOperation = 'source-over';
+    cx.setTransform(1, 0, 0, 1, 0, 0); cx.globalAlpha = 0.62; cx.drawImage(tmpC, 0, 0); cx.globalAlpha = 1;
+    cx.setTransform(k, 0, 0, k, sx, sy);
+  }
+  if (stroke && stroke.tool === 'refine') { cx.globalAlpha = 0.45; cx.drawImage(strokeC, 0, 0); cx.globalAlpha = 1; }
+  if (sam.show && sam.last && (tool === 'add' || tool === 'remove')) {
+    const f = (zoom * dpr * 4) / sam.rs;
+    cx.setTransform(f, 0, 0, f, sx, sy); cx.save(); cx.beginPath(); cx.rect(0, 0, sam.rw / 4, sam.rh / 4); cx.clip();
+    cx.imageSmoothingEnabled = true; cx.drawImage(hoverC, 0, 0); cx.restore();
+  }
+  cx.setTransform(1, 0, 0, 1, 0, 0);
+  if (cursor && isBrush(tool) && !drag && !pinch) {
+    const r = Math.max(2, (brushPx / 2) * dpr);
+    cx.lineWidth = 1.5 * dpr;
+    cx.strokeStyle = 'rgba(0,0,0,.75)'; cx.beginPath(); cx.arc(cursor.x * dpr, cursor.y * dpr, r + dpr, 0, 7); cx.stroke();
+    cx.strokeStyle = '#fff'; cx.beginPath(); cx.arc(cursor.x * dpr, cursor.y * dpr, r, 0, 7); cx.stroke();
+    if (soft > 0.02) { cx.setLineDash([3 * dpr, 3 * dpr]); cx.beginPath(); cx.arc(cursor.x * dpr, cursor.y * dpr, r * (1 - soft), 0, 7); cx.stroke(); cx.setLineDash([]); }
+  }
+}
+const isBrush = (t) => t === 'keep' || t === 'erase' || t === 'refine';
+
+// ---------- view transform ----------
+function resize() {
+  const r = stageEl.getBoundingClientRect();
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.max(1, Math.round(r.width * dpr)); cv.height = Math.max(1, Math.round(r.height * dpr));
+  if (W && !userZoomed) fit(); else requestRender();
+}
+const stageRO = new ResizeObserver(resize); stageRO.observe(stageEl);
+function fit() {
+  if (!W) return;
+  const r = stageEl.getBoundingClientRect(), pad = r.width < 600 ? 12 : 32, top = 60, bot = 62;
+  zoom = Math.max(1e-3, Math.min((r.width - 2 * pad) / W, (r.height - top - bot) / H));
+  ox = (r.width - W * zoom) / 2; oy = top + (r.height - top - bot - H * zoom) / 2;
+  fitZ = zoom; userZoomed = false; zoomLabel(); requestRender();
+}
+function zoomAt(z, mx, my) {
+  z = clamp(z, Math.min(fitZ, 1) * 0.25, 32);
+  ox = mx - (mx - ox) * (z / zoom); oy = my - (my - oy) * (z / zoom); zoom = z;
+  userZoomed = true; zoomLabel(); requestRender();
+}
+function zoomCenter(z) { const r = stageEl.getBoundingClientRect(); zoomAt(z, r.width / 2, r.height / 2); }
+function zoomLabel() { $('#zl').textContent = Math.round(zoom * 100) + '%'; }
+function toImg(e) { const r = stageEl.getBoundingClientRect(); return { x: (e.clientX - r.left - ox) / zoom, y: (e.clientY - r.top - oy) / zoom, sx: e.clientX - r.left, sy: e.clientY - r.top }; }
+
+// ---------- guided filter (edge snapping) ----------
+function boxMean(src, w, h, r, dst, tmp) {
+  // horizontal running sums, row by row
+  for (let y = 0; y < h; y++) {
+    const o = y * w; let s = 0;
+    for (let x = 0, e = Math.min(r, w - 1); x <= e; x++) s += src[o + x];
+    for (let x = 0; x < w; x++) {
+      const a = x - r, b = x + r;
+      tmp[o + x] = s / (Math.min(b, w - 1) - Math.max(a, 0) + 1);
+      if (b + 1 < w) s += src[o + b + 1];
+      if (a >= 0) s -= src[o + a];
+    }
+  }
+  // vertical running sums kept per column, still walking memory row by row (cache friendly)
+  const acc = boxAcc.length >= w ? boxAcc : (boxAcc = new Float64Array(w));
+  acc.fill(0, 0, w);
+  for (let y = 0, e = Math.min(r, h - 1); y <= e; y++) { const o = y * w; for (let x = 0; x < w; x++) acc[x] += tmp[o + x]; }
+  for (let y = 0; y < h; y++) {
+    const inv = 1 / (Math.min(y + r, h - 1) - Math.max(y - r, 0) + 1), o = y * w;
+    for (let x = 0; x < w; x++) dst[o + x] = acc[x] * inv;
+    const add = y + r + 1, sub = y - r;
+    if (add < h) { const oa = add * w; for (let x = 0; x < w; x++) acc[x] += tmp[oa + x]; }
+    if (sub >= 0) { const os = sub * w; for (let x = 0; x < w; x++) acc[x] -= tmp[os + x]; }
+  }
+}
+let boxAcc = new Float64Array(0);
+// Colour guided filter (He et al.): returns smoothed linear coefficients so alpha = a·I + b follows the photo's own edges.
+function gfCoeffs(R, G, B, P, w, h, r, eps) {
+  const n = w * h, F = () => new Float32Array(n), tmp = F(), prod = F();
+  const box = (s, d) => boxMean(s, w, h, r, d, tmp);
+  const mul = (a, b, d) => { for (let i = 0; i < n; i++) prod[i] = a[i] * b[i]; box(prod, d); };
+  const mR = F(), mG = F(), mB = F(), mP = F(); box(R, mR); box(G, mG); box(B, mB); box(P, mP);
+  const cR = F(), cG = F(), cB = F(); mul(R, P, cR); mul(G, P, cG); mul(B, P, cB);
+  const rr = F(), rg = F(), rb = F(), gg = F(), gb = F(), bb = F();
+  mul(R, R, rr); mul(R, G, rg); mul(R, B, rb); mul(G, G, gg); mul(G, B, gb); mul(B, B, bb);
+  const a1 = F(), a2 = F(), a3 = F(), b0 = F();
+  for (let i = 0; i < n; i++) {
+    const r_ = mR[i], g_ = mG[i], b_ = mB[i], p_ = mP[i];
+    const vr = cR[i] - r_ * p_, vg = cG[i] - g_ * p_, vb = cB[i] - b_ * p_;
+    const s11 = rr[i] - r_ * r_ + eps, s12 = rg[i] - r_ * g_, s13 = rb[i] - r_ * b_;
+    const s22 = gg[i] - g_ * g_ + eps, s23 = gb[i] - g_ * b_, s33 = bb[i] - b_ * b_ + eps;
+    const i11 = s22 * s33 - s23 * s23, i12 = s13 * s23 - s12 * s33, i13 = s12 * s23 - s13 * s22;
+    const i22 = s11 * s33 - s13 * s13, i23 = s12 * s13 - s11 * s23, i33 = s11 * s22 - s12 * s12;
+    const det = s11 * i11 + s12 * i12 + s13 * i13;
+    const A1 = (i11 * vr + i12 * vg + i13 * vb) / det, A2 = (i12 * vr + i22 * vg + i23 * vb) / det, A3 = (i13 * vr + i23 * vg + i33 * vb) / det;
+    a1[i] = A1; a2[i] = A2; a3[i] = A3; b0[i] = p_ - A1 * r_ - A2 * g_ - A3 * b_;
+  }
+  box(a1, cR); box(a2, cG); box(a3, cB); box(b0, rr);
+  return { A1: cR, A2: cG, A3: cB, B0: rr, MP: mP };
+}
+// Writes a new alpha into `mask` over `rect` (full-resolution pixels).
+// pSrc: function(X,Y) -> 0..1, or 'mask'. mode: 0 set, 1 add (max), 2 subtract, 3 blend with `cov`.
+function guidedRegion(rect, ws, pSrc, gf, mode, cov) {
+  const pad = gf ? Math.ceil((2 * gf.r + 2) / ws) : Math.ceil(2 / ws);
+  const X0 = Math.max(0, rect.x0 - pad), Y0 = Math.max(0, rect.y0 - pad), X1 = Math.min(W, rect.x1 + pad), Y1 = Math.min(H, rect.y1 + pad);
+  const FW = X1 - X0, FH = Y1 - Y0;
+  const cw = Math.max(1, Math.round(FW * ws)), ch = Math.max(1, Math.round(FH * ws)), n = cw * ch;
+  const sx = cw / FW, sy = ch / FH;
+  const useMask = pSrc === 'mask', whole = !useMask && X0 === 0 && Y0 === 0 && X1 === W && Y1 === H;
+  let R, G, B;
+  const P = new Float32Array(n);
+  if (whole && guide && guide.cw === cw && guide.ch === ch && guide.token === imageToken) ({ R, G, B } = guide);
+  else {
+    R = new Float32Array(n); G = new Float32Array(n); B = new Float32Array(n);
+    const C = new Float32Array(n), colMap = new Int32Array(FW);
+    for (let X = 0; X < FW; X++) colMap[X] = Math.min(cw - 1, (X * sx) | 0);
+    for (let Y = Y0; Y < Y1; Y++) {
+      const row = Math.min(ch - 1, ((Y - Y0) * sy) | 0) * cw;
+      let s = (Y * W + X0) * 4, m = Y * W + X0;
+      for (let X = 0; X < FW; X++, s += 4, m++) {
+        const k = row + colMap[X];
+        R[k] += raw[s]; G[k] += raw[s + 1]; B[k] += raw[s + 2]; C[k]++;
+        if (useMask) P[k] += mask[m];
+      }
+    }
+    for (let k = 0; k < n; k++) { const c = 1 / (C[k] * 255 || 1); R[k] *= c; G[k] *= c; B[k] *= c; if (useMask) P[k] *= c; }
+    if (whole) guide = { cw, ch, R, G, B, token: imageToken };
+  }
+  if (!useMask) for (let y = 0; y < ch; y++) { const Y = Y0 + (y + 0.5) / sy - 0.5; for (let x = 0; x < cw; x++) P[y * cw + x] = pSrc(X0 + (x + 0.5) / sx - 0.5, Y); }
+  const co = gf ? gfCoeffs(R, G, B, P, cw, ch, gf.r, gf.eps) : null;
+  const rx0 = rect.x0, ry0 = rect.y0, rw = rect.x1 - rect.x0, rh = rect.y1 - rect.y0;
+  const ci0 = new Int32Array(rw), ci1 = new Int32Array(rw), ct = new Float32Array(rw);
+  for (let i = 0; i < rw; i++) { const f = clamp((rx0 + i - X0 + 0.5) * sx - 0.5, 0, cw - 1), a = Math.floor(f); ci0[i] = a; ci1[i] = Math.min(a + 1, cw - 1); ct[i] = f - a; }
+  const K = gf ? gf.K : 0;
+  // Fast path: where all four neighbouring cells are certainly background (0) or certainly subject (2), skip the per-pixel maths.
+  const canSkip = !co || K > 0, FL = new Uint8Array(n);
+  if (canSkip) for (let k = 0; k < n; k++) { const pv = P[k], mp = co ? co.MP[k] : pv; FL[k] = pv < 0.0019 && mp < 1e-4 ? 0 : pv > 0.9981 && mp > 0.9999 ? 2 : 1; }
+  else FL.fill(1);
+  for (let j = 0; j < rh; j++) {
+    const Y = ry0 + j, f = clamp((Y - Y0 + 0.5) * sy - 0.5, 0, ch - 1), a = Math.floor(f), ty = f - a;
+    const r0 = a * cw, r1 = Math.min(a + 1, ch - 1) * cw;
+    for (let i = 0; i < rw; i++) {
+      const idx = Y * W + rx0 + i, tx = ct[i];
+      const k00 = r0 + ci0[i], k01 = r0 + ci1[i], k10 = r1 + ci0[i], k11 = r1 + ci1[i];
+      const f = FL[k00];
+      let v;
+      if (f !== 1 && f === FL[k01] && f === FL[k10] && f === FL[k11]) v = f >> 1;
+      else {
+      const w00 = (1 - tx) * (1 - ty), w01 = tx * (1 - ty), w10 = (1 - tx) * ty, w11 = tx * ty;
+      const pv = P[k00] * w00 + P[k01] * w01 + P[k10] * w10 + P[k11] * w11;
+      v = pv;
+      if (co) {
+        const s = idx * 4;
+        const q = ((co.A1[k00] * w00 + co.A1[k01] * w01 + co.A1[k10] * w10 + co.A1[k11] * w11) * raw[s]
+          + (co.A2[k00] * w00 + co.A2[k01] * w01 + co.A2[k10] * w10 + co.A2[k11] * w11) * raw[s + 1]
+          + (co.A3[k00] * w00 + co.A3[k01] * w01 + co.A3[k10] * w10 + co.A3[k11] * w11) * raw[s + 2]) / 255
+          + co.B0[k00] * w00 + co.B0[k01] * w01 + co.B0[k10] * w10 + co.B0[k11] * w11;
+        if (K) {
+          const mp = co.MP[k00] * w00 + co.MP[k01] * w01 + co.MP[k10] * w10 + co.MP[k11] * w11;
+          const wg = clamp(Math.min(mp, 1 - mp) * K, 0, 1);
+          v = wg * q + (1 - wg) * pv;
+        } else v = q;
+      }
+      }
+      const b = Math.round(clamp(v, 0, 1) * 255);
+      if (mode === 0) mask[idx] = b;
+      else if (mode === 1) { if (b > mask[idx]) mask[idx] = b; }
+      else if (mode === 2) { const e = 255 - b; if (e < mask[idx]) mask[idx] = e; }
+      else { const c = cov[j * rw + i]; if (c > 0) mask[idx] = Math.round(mask[idx] + c * (b - mask[idx])); }
+    }
+  }
+}
+function bil(a, w, h, fx, fy) {
+  fx = clamp(fx, 0, w - 1); fy = clamp(fy, 0, h - 1);
+  const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(x0 + 1, w - 1), y1 = Math.min(y0 + 1, h - 1), tx = fx - x0, ty = fy - y0;
+  return (a[y0 * w + x0] * (1 - tx) + a[y0 * w + x1] * tx) * (1 - ty) + (a[y1 * w + x0] * (1 - tx) + a[y1 * w + x1] * tx) * ty;
+}
+const workScale = () => Math.min(1, 1024 / Math.max(W, H));
+// The photo at working size, used as the guide for edge fitting. Built while the AI model runs.
+let guide = null;
+function prepareGuide() {
+  if (!W || (guide && guide.token === imageToken)) return;
+  const ws = workScale(), cw = Math.max(1, Math.round(W * ws)), ch = Math.max(1, Math.round(H * ws)), n = cw * ch, sx = cw / W, sy = ch / H;
+  const R = new Float32Array(n), G = new Float32Array(n), B = new Float32Array(n), C = new Float32Array(n), colMap = new Int32Array(W);
+  for (let X = 0; X < W; X++) colMap[X] = Math.min(cw - 1, (X * sx) | 0);
+  for (let Y = 0; Y < H; Y++) {
+    const row = Math.min(ch - 1, (Y * sy) | 0) * cw;
+    for (let X = 0, s = Y * W * 4; X < W; X++, s += 4) { const k = row + colMap[X]; R[k] += raw[s]; G[k] += raw[s + 1]; B[k] += raw[s + 2]; C[k]++; }
+  }
+  for (let k = 0; k < n; k++) { const c = 1 / (C[k] * 255 || 1); R[k] *= c; G[k] *= c; B[k] *= c; }
+  guide = { cw, ch, R, G, B, token: imageToken };
+}
+
+// ---------- history ----------
+function crop(r) { const w = r.x1 - r.x0, out = new Uint8Array(w * (r.y1 - r.y0)); for (let y = r.y0; y < r.y1; y++) out.set(mask.subarray(y * W + r.x0, y * W + r.x1), (y - r.y0) * w); return out; }
+function putCrop(r, d) { const w = r.x1 - r.x0; for (let y = r.y0; y < r.y1; y++) mask.set(d.subarray((y - r.y0) * w, (y - r.y0 + 1) * w), y * W + r.x0); }
+function pushHist(r, before) {
+  const e = { r, before, after: crop(r) };
+  hist.push(e); histBytes += e.before.length * 2;
+  for (const f of fut) histBytes -= f.before.length * 2;
+  fut = [];
+  while (histBytes > 400e6 && hist.length > 1) { const d = hist.shift(); histBytes -= d.before.length * 2; }
+  updateUI();
+}
+function undo() { if (busy || stroke || !hist.length) return; const e = hist.pop(); putCrop(e.r, e.before); fut.push(e); updatePreview(e.r.x0, e.r.y0, e.r.x1, e.r.y1); updateUI(); }
+function redo() { if (busy || stroke || !fut.length) return; const e = fut.pop(); putCrop(e.r, e.after); hist.push(e); updatePreview(e.r.x0, e.r.y0, e.r.x1, e.r.y1); updateUI(); }
+const FULL = () => ({ x0: 0, y0: 0, x1: W, y1: H });
+
+// ---------- auto cutout ----------
+let lastRun = null;
+async function runAuto() {
+  if (!W || busy) return;
+  setBusy(true); autoRunning = true;
+  const token = imageToken, t0 = performance.now();
+  let k = model();
+  try {
+    await engineReady;
+    showStatus('Starting the AI engine…', null);
+    const c = mk(1024, 1024), x = c.getContext('2d', { willReadFrequently: true });
+    x.imageSmoothingQuality = 'high'; x.drawImage(srcC, 0, 0, 1024, 1024);
+    const rgba = x.getImageData(0, 0, 1024, 1024).data;
+    await MW.init();
+    let r;
+    try { const job = MW.call('matte', { rgba: rgba.slice(), spec: spec(k) }); await frame(); prepareGuide(); r = await job; }
+    catch (err) {
+      // Best quality needs about 3 GB on a CPU; if the browser refuses, fall back to the fast model.
+      if (k !== 'birefnet') throw err;
+      toast('Best quality ran out of memory here, so Fast is used for this photo.');
+      k = 'rmbg'; r = await MW.call('matte', { rgba, spec: spec(k) }, [rgba.buffer]);
+    }
+    if (token !== imageToken) return;
+    const tModel = performance.now() - t0;
+    showStatus('Fitting edges at full resolution…', null); await frame();
+    const t1 = performance.now();
+    const prob = r.prob, sx = 1024 / W, sy = 1024 / H, rr = FULL(), before = crop(rr);
+    guidedRegion(rr, workScale(), (X, Y) => bil(prob, 1024, 1024, (X + 0.5) * sx - 0.5, (Y + 0.5) * sy - 0.5), snapOn ? { r: 3, eps: 1e-4, K: 10 } : null, 0);
+    pushHist(rr, before); updatePreview(0, 0, W, H);
+    const tEdges = performance.now() - t1, total = performance.now() - t0;
+    lastRun = { k, ep: r.ep, tModel, tAI: r.t[k + 'Run'] || 0, tEdges, total, t: r.t };
+    hasCut = true; updateUI(); showLastRun();
+    toast('Background removed in ' + (total / 1000).toFixed(1) + ' s. Check the edges, then export.');
+    setTool(tool);
+  } catch (e) { toast(e.message); }
+  finally { autoRunning = false; setBusy(false); hideStatus(); if (sam.state === 'loading') showStatus('Preparing click-select…', null); }
+}
+function showLastRun() {
+  if (!lastRun) return;
+  const s = (ms) => (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + ' s';
+  const el = $('#lastRun'); el.hidden = false;
+  el.textContent = 'Last photo: ' + s(lastRun.total) + ' in all. AI ' + s(lastRun.tAI) + ' on ' + (lastRun.ep === 'webgpu' ? 'the GPU' : 'the CPU') + ' with ' + (lastRun.k === 'birefnet' ? 'Best' : 'Fast') + ', edges ' + s(lastRun.tEdges) + (lastRun.tModel - lastRun.tAI > 1500 ? ', first-time setup ' + s(lastRun.tModel - lastRun.tAI) : '') + '.';
+}
+
+// ---------- click-select (MobileSAM) ----------
+function ensureSam() {
+  if (sam.state === 'ready') return Promise.resolve(true);
+  if (sam.promise) return sam.promise;
+  sam.state = 'loading';
+  const token = imageToken;
+  sam.promise = (async () => {
+    const rs = 1024 / Math.max(W, H), rw = Math.round(W * rs), rh = Math.round(H * rs);
+    const c = mk(rw, rh), x = c.getContext('2d', { willReadFrequently: true });
+    x.imageSmoothingQuality = 'high'; x.drawImage(srcC, 0, 0, rw, rh);
+    const rgba = x.getImageData(0, 0, rw, rh).data;
+    await warmCutout().catch(() => {});   // the cutout model gets the bandwidth first
+    if (token !== imageToken) return false;
+    if (!busy) showStatus('Preparing click-select…', null);
+    await SW.init();
+    await SW.call('samEncode', { rgba, w: rw, h: rh, enc: spec('samEnc'), dec: spec('samDec') }, [rgba.buffer]);
+    if (token !== imageToken) return false;
+    Object.assign(sam, { state: 'ready', rs, rw, rh });
+    if (!busy) hideStatus();
+    updateUI(); return true;
+  })().catch((e) => {
+    if (token === imageToken) { sam.state = 'none'; sam.promise = null; toast(e.message); if (!busy) hideStatus(); }
+    return false;
+  });
+  return sam.promise;
+}
+function pickIndex(res) {
+  const L = res.masks, n = res.iou.length;
+  if (pick === 'best') { let b = 0; for (let k = 1; k < n; k++) if (res.iou[k] > res.iou[b]) b = k; return b; }
+  const cand = n > 3 ? [1, 2, 3] : [0, 1, 2];
+  const area = {}; for (const k of cand) { let s = 0; for (let i = k * 65536, e = i + 65536; i < e; i++) if (L[i] > 0) s++; area[k] = s; }
+  cand.sort((a, b) => area[a] - area[b]);
+  return cand[{ small: 0, medium: 1, large: 2 }[pick]];
+}
+function drawHover() {
+  const res = sam.last; if (!res) return;
+  const k = pickIndex(res), L = res.masks.subarray(k * 65536, (k + 1) * 65536);
+  const id = hoverX.createImageData(256, 256), d = id.data;
+  const col = tool === 'remove' ? [230, 38, 31] : [10, 92, 255];
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+    const i = y * 256 + x; if (L[i] <= 0) continue;
+    const edge = x === 0 || y === 0 || x === 255 || y === 255 || L[i - 1] <= 0 || L[i + 1] <= 0 || L[i - 256] <= 0 || L[i + 256] <= 0;
+    const j = i * 4; d[j] = col[0]; d[j + 1] = col[1]; d[j + 2] = col[2]; d[j + 3] = edge ? 255 : 105;
+  }
+  hoverX.putImageData(id, 0, 0); sam.show = true; requestRender();
+}
+function samHover(P) {
+  if (sam.state !== 'ready' || busy) return;
+  if (P.x < 0 || P.y < 0 || P.x >= W || P.y >= H) { sam.show = false; requestRender(); return; }
+  sam.next = [P.x, P.y]; pumpSam();
+}
+async function pumpSam() {
+  if (sam.inflight || !sam.next) return;
+  const pt = sam.next; sam.next = null; sam.inflight = true;
+  const token = imageToken;
+  try {
+    const res = await SW.call('samDecode', { points: [[pt[0] * sam.rs, pt[1] * sam.rs]], labels: [1] });
+    if (token === imageToken && !busy && (tool === 'add' || tool === 'remove')) { sam.last = { pt, masks: res.masks, iou: res.iou }; drawHover(); }
+  } catch (e) { /* ignore a failed preview */ }
+  finally { sam.inflight = false; if (sam.next) pumpSam(); }
+}
+async function samApply(P) {
+  if (P.x < 0 || P.y < 0 || P.x >= W || P.y >= H) return;
+  if (sam.state !== 'ready') { const ok = await ensureSam(); if (!ok) return; }
+  if (busy) return;
+  setBusy(true);
+  const mode = tool === 'remove' ? 2 : 1;
+  try {
+    let res = sam.last && Math.abs(sam.last.pt[0] - P.x) < 0.5 / zoom + 1 && Math.abs(sam.last.pt[1] - P.y) < 0.5 / zoom + 1 ? sam.last : null;
+    if (!res) { const r = await SW.call('samDecode', { points: [[P.x * sam.rs, P.y * sam.rs]], labels: [1] }); res = { pt: [P.x, P.y], masks: r.masks, iou: r.iou }; sam.last = res; }
+    const k = pickIndex(res), L = res.masks.subarray(k * 65536, (k + 1) * 65536);
+    let u0 = 256, v0 = 256, u1 = -1, v1 = -1;
+    for (let v = 0; v < 256; v++) for (let u = 0; u < 256; u++) if (L[v * 256 + u] > -4) { if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+    if (u1 < 0) { toast('Nothing to select there. Try another spot or size.'); return; }
+    showStatus(mode === 1 ? 'Adding object…' : 'Removing object…', null); await frame();
+    const f = 4 / sam.rs, m = Math.ceil(f * 2);
+    const r = { x0: clamp(Math.floor(u0 * f) - m, 0, W), y0: clamp(Math.floor(v0 * f) - m, 0, H), x1: clamp(Math.ceil((u1 + 1) * f) + m, 0, W), y1: clamp(Math.ceil((v1 + 1) * f) + m, 0, H) };
+    if (r.x1 <= r.x0 || r.y1 <= r.y0) return;
+    const before = crop(r), q = sam.rs / 4;
+    // SAM logits are a yes/no answer: a steep ramp at 0 keeps the inside fully selected and anti-aliases the outline.
+    const pAt = (X, Y) => 1 / (1 + Math.exp(-8 * bil(L, 256, 256, (X + 0.5) * q - 0.5, (Y + 0.5) * q - 0.5)));
+    guidedRegion(r, workScale(), pAt, snapOn ? { r: 5, eps: 1e-4, K: 10 } : null, mode);
+    pushHist(r, before); sam.show = false; updatePreview(r.x0, r.y0, r.x1, r.y1);
+    hasCut = true; updateUI();
+  } catch (e) { toast(e.message); }
+  finally { setBusy(false); hideStatus(); }
+}
+
+// ---------- brushes ----------
+function falloff(d, R) { const inner = R * (1 - soft); if (d <= inner) return 1; if (d >= R) return 0; const t = 1 - (d - inner) / (R - inner); return t * t * (3 - 2 * t); }
+function dab(P) {
+  const s = stroke, R = s.R;
+  const x0 = Math.max(0, Math.floor(P.x - R)), y0 = Math.max(0, Math.floor(P.y - R)), x1 = Math.min(W, Math.ceil(P.x + R + 1)), y1 = Math.min(H, Math.ceil(P.y + R + 1));
+  if (x1 <= x0 || y1 <= y0) return;
+  s.bb[0] = Math.min(s.bb[0], x0); s.bb[1] = Math.min(s.bb[1], y0); s.bb[2] = Math.max(s.bb[2], x1); s.bb[3] = Math.max(s.bb[3], y1);
+  if (s.tool === 'refine') {
+    s.pts.push(P);
+    strokeX.fillStyle = '#ffb400'; strokeX.beginPath(); strokeX.arc(P.x * ps, P.y * ps, Math.max(0.5, R * ps), 0, 7); strokeX.fill();
+    requestRender(); return;
+  }
+  const keep = s.tool === 'keep';
+  for (let y = y0; y < y1; y++) {
+    const dy = y + 0.5 - P.y;
+    for (let x = x0; x < x1; x++) {
+      const dx = x + 0.5 - P.x, d = Math.sqrt(dx * dx + dy * dy);
+      if (d >= R) continue;
+      const v = Math.round(falloff(d, R) * 255), i = y * W + x;
+      if (keep) { if (mask[i] < v) mask[i] = v; } else { const e = 255 - v; if (mask[i] > e) mask[i] = e; }
+    }
+  }
+  updatePreview(x0, y0, x1, y1);
+}
+function startStroke(P) {
+  stroke = { tool, R: Math.max(0.5, brushPx / 2 / zoom), last: P, pts: [], bb: [W, H, 0, 0], before: tool === 'refine' ? null : mask.slice() };
+  if (tool === 'refine') strokeX.clearRect(0, 0, pw, ph);
+  dab(P);
+}
+function extendStroke(P) {
+  const s = stroke, L = s.last, d = Math.hypot(P.x - L.x, P.y - L.y), step = Math.max(0.5, s.R * 0.3), n = Math.ceil(d / step);
+  for (let i = 1; i <= n; i++) dab({ x: L.x + ((P.x - L.x) * i) / n, y: L.y + ((P.y - L.y) * i) / n });
+  s.last = P;
+}
+async function endStroke() {
+  const s = stroke; if (!s) return;
+  if (s.bb[2] <= s.bb[0] || s.bb[3] <= s.bb[1]) { stroke = null; requestRender(); return; }
+  const r = { x0: s.bb[0], y0: s.bb[1], x1: s.bb[2], y1: s.bb[3] };
+  if (s.tool !== 'refine') {
+    const w = r.x1 - r.x0, before = new Uint8Array(w * (r.y1 - r.y0));
+    for (let y = r.y0; y < r.y1; y++) before.set(s.before.subarray(y * W + r.x0, y * W + r.x1), (y - r.y0) * w);
+    stroke = null; pushHist(r, before); hasCut = true; updateUI(); return;
+  }
+  setBusy(true); showStatus('Refining hair…', null); await frame();
+  try {
+    const rw = r.x1 - r.x0, rh = r.y1 - r.y0, cov = new Float32Array(rw * rh);
+    for (const P of s.pts) {
+      const x0 = Math.max(r.x0, Math.floor(P.x - s.R)), y0 = Math.max(r.y0, Math.floor(P.y - s.R)), x1 = Math.min(r.x1, Math.ceil(P.x + s.R + 1)), y1 = Math.min(r.y1, Math.ceil(P.y + s.R + 1));
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+        const f = falloff(Math.hypot(x + 0.5 - P.x, y + 0.5 - P.y), s.R), k = (y - r.y0) * rw + (x - r.x0);
+        if (f > cov[k]) cov[k] = f;
+      }
+    }
+    const ws = Math.min(1, Math.sqrt(2.5e6 / (rw * rh))), before = crop(r);
+    guidedRegion(r, ws, 'mask', { r: clamp(Math.round((s.R * ws) / 5), 2, 24), eps: 1e-4, K: 0 }, 3, cov);
+    pushHist(r, before); hasCut = true;
+  } catch (e) { toast(e.message); }
+  finally { stroke = null; strokeX.clearRect(0, 0, pw, ph); updatePreview(r.x0, r.y0, r.x1, r.y1); setBusy(false); hideStatus(); updateUI(); }
+}
+
+// ---------- PNG export (lossless, original pixels) ----------
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function chunk(type, data) {
+  const out = new Uint8Array(12 + data.length), dv = new DataView(out.buffer);
+  dv.setUint32(0, data.length);
+  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+  out.set(data, 8);
+  let c = 0xffffffff;
+  for (let i = 4; i < 8 + data.length; i++) c = CRC[(c ^ out[i]) & 255] ^ (c >>> 8);
+  dv.setUint32(8 + data.length, (c ^ 0xffffffff) >>> 0);
+  return out;
+}
+async function encodePNG(kind) {
+  const bpp = kind === 'mask' ? 1 : 4, stride = W * bpp;
+  const cs = new CompressionStream('deflate'), wr = cs.writable.getWriter();
+  const outP = new Response(cs.readable).arrayBuffer();
+  let prev = new Uint8Array(stride), cur = new Uint8Array(stride);
+  const batch = Math.max(1, Math.floor(4e6 / (stride + 1)));
+  const buf = new Uint8Array(batch * (stride + 1));
+  let bi = 0;
+  for (let y = 0; y < H; y++) {
+    if (bpp === 4) {
+      const o = y * W;
+      for (let x = 0, j = 0; x < W; x++, j += 4) {
+        const m = mask[o + x], s = (o + x) * 4, sa = raw[s + 3], a = sa === 255 ? m : Math.round((m * sa) / 255);
+        if (a === 0) { cur[j] = cur[j + 1] = cur[j + 2] = cur[j + 3] = 0; }
+        else { cur[j] = raw[s]; cur[j + 1] = raw[s + 1]; cur[j + 2] = raw[s + 2]; cur[j + 3] = a; }
+      }
+    } else cur.set(mask.subarray(y * W, (y + 1) * W));
+    const base = bi * (stride + 1); buf[base] = 4; // Paeth filter
+    for (let i = 0; i < stride; i++) {
+      const a = i >= bpp ? cur[i - bpp] : 0, b = prev[i], c = i >= bpp ? prev[i - bpp] : 0;
+      const p = a + b - c, pa = p > a ? p - a : a - p, pb = p > b ? p - b : b - p, pc = p > c ? p - c : c - p;
+      buf[base + 1 + i] = (cur[i] - (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
+    }
+    const t = prev; prev = cur; cur = t; bi++;
+    if (bi === batch || y === H - 1) { await wr.write(buf.slice(0, bi * (stride + 1))); bi = 0; showStatus('Encoding full-resolution PNG…', (y + 1) / H); }
+  }
+  await wr.close();
+  const z = new Uint8Array(await outP);
+  const ihdr = new Uint8Array(13), dv = new DataView(ihdr.buffer);
+  dv.setUint32(0, W); dv.setUint32(4, H); ihdr[8] = 8; ihdr[9] = bpp === 4 ? 6 : 0;
+  const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr)];
+  if (icc && bpp === 4) {
+    const zl = icc.zlib || await streamBytes(icc.raw, new CompressionStream('deflate'));
+    const name = new TextEncoder().encode('ICC profile'), d = new Uint8Array(name.length + 2 + zl.length);
+    d.set(name, 0); d.set(zl, name.length + 2);
+    parts.push(chunk('iCCP', d));
+  }
+  for (let o = 0; o < z.length; o += 8 << 20) parts.push(chunk('IDAT', z.subarray(o, Math.min(z.length, o + (8 << 20)))));
+  parts.push(chunk('IEND', new Uint8Array(0)));
+  return new Blob(parts, { type: 'image/png' });
+}
+async function exportFile(kind) {
+  if (!W || busy) return;
+  setBusy(true); showStatus('Encoding full-resolution PNG…', 0); await frame();
+  try {
+    const blob = await encodePNG(kind);
+    const base = fileName.replace(/\.[^.]+$/, '').replace(/[^\w .-]+/g, '-').slice(0, 80) || 'photo';
+    const name = base + (kind === 'mask' ? '-mask.png' : '-cutout.png');
+    hideStatus();
+    await dlReady;
+    if (DL) {
+      try { await DL.save({ filename: name, data: blob }); exported = true; updateUI(); toast('Saved ' + name + ' (' + mb(blob.size) + ' MB)'); return; }
+      catch (e) {
+        if (e && e.code === 'declined') { toast('Download cancelled'); return; }
+        if (e && e.code === 'rate_limited') { toast('A save prompt is already open'); return; }
+      }
+    }
+    // Hosted anywhere else (your own site, GitHub Pages), a normal browser download works.
+    if (!window.claude) {
+      const a = document.createElement('a'), url = URL.createObjectURL(blob);
+      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      exported = true; updateUI(); toast('Saved ' + name + ' (' + mb(blob.size) + ' MB)'); return;
+    }
+    showSave(name, blob);
+  } catch (e) { toast(e.message); }
+  finally { setBusy(false); hideStatus(); }
+}
+let dlgUrl = '';
+function showSave(name, blob) {
+  if (dlgUrl) URL.revokeObjectURL(dlgUrl);
+  dlgUrl = URL.createObjectURL(blob);
+  $('#dlgImg').src = dlgUrl;
+  $('#dlgP').textContent = 'This view cannot start downloads. Right-click the image (or press and hold on a phone), choose Save image, and name it ' + name + '.';
+  $('#dlg').hidden = false; exported = true; updateUI(); $('#dlgClose').focus();
+}
+$('#dlgClose').addEventListener('click', () => { $('#dlg').hidden = true; });
+
+// ---------- UI wiring ----------
+function setBusy(b) { busy = b; updateUI(); }
+function updateUI() {
+  const has = !!W;
+  $('#autoBtn').disabled = !has || busy;
+  $('#autoBtn').textContent = hasCut ? 'Run auto cutout again' : 'Remove background';
+  for (const b of $$('.tool')) b.disabled = !has;
+  $('#undoBtn').disabled = !hist.length || busy;
+  $('#redoBtn').disabled = !fut.length || busy;
+  $('#pngBtn').disabled = $('#maskBtn').disabled = !has || busy;
+  const step = !has ? 0 : !hasCut ? 1 : exported ? 3 : 2;
+  for (const li of $$('#metro .st')) { const s = +li.dataset.s; li.classList.toggle('done', s < step || (s === 3 && exported)); li.classList.toggle('now', s === step); }
+  const segs = $$('#metro .seg'); segs.forEach((g, i) => g.classList.toggle('done', i < step));
+}
+function setTool(t) {
+  tool = t;
+  for (const b of $$('.tool')) b.setAttribute('aria-pressed', String(b.dataset.tool === t));
+  $('#samOpt').hidden = !(t === 'add' || t === 'remove');
+  $('#brushOpt').hidden = !isBrush(t);
+  $('#samHint').textContent = t === 'remove'
+    ? 'Point at leftover background to preview it, then click to remove it. Pick another size if the outline is too big or small.'
+    : 'Point at a part the AI missed to preview it, then click to add it back. Pick another size if the outline is too big or small.';
+  $('#brushHint').textContent = t === 'refine' ? 'Paint over hair or fur edges. The brush fits the cutout to the strands under it.'
+    : t === 'keep' ? 'Paint to bring back parts of the photo.' : 'Paint to remove leftover background.';
+  stageEl.style.cursor = t === 'move' ? 'grab' : isBrush(t) ? 'none' : 'crosshair';
+  sam.show = false; requestRender();
+  if ((t === 'add' || t === 'remove') && W) ensureSam();
+}
+function setView(v) { view = v; for (const b of $$('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === v)); requestRender(); }
+for (const b of $$('.tool')) b.addEventListener('click', () => setTool(b.dataset.tool));
+for (const b of $$('[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
+for (const b of $$('[data-bg]')) b.addEventListener('click', () => { bg = b.dataset.bg; for (const o of $$('[data-bg]')) o.setAttribute('aria-pressed', String(o === b)); if (view !== 'result') setView('result'); requestRender(); });
+for (const b of $$('[data-pick]')) b.addEventListener('click', () => { pick = b.dataset.pick; for (const o of $$('[data-pick]')) o.setAttribute('aria-pressed', String(o === b)); drawHover(); });
+const setSize = (v) => { brushPx = clamp(Math.round(v), 4, 300); $('#size').value = brushPx; $('#sizeOut').textContent = brushPx + ' px'; requestRender(); };
+$('#size').addEventListener('input', (e) => setSize(+e.target.value));
+$('#soft').addEventListener('input', (e) => { soft = +e.target.value / 100; $('#softOut').textContent = e.target.value + '%'; requestRender(); });
+$('#snap').addEventListener('change', (e) => { snapOn = e.target.checked; });
+$('#autoBtn').addEventListener('click', runAuto);
+$('#undoBtn').addEventListener('click', undo);
+$('#redoBtn').addEventListener('click', redo);
+$('#pngBtn').addEventListener('click', () => exportFile('png'));
+$('#maskBtn').addEventListener('click', () => exportFile('mask'));
+$('#zIn').addEventListener('click', () => zoomCenter(zoom * 1.25));
+$('#zOut').addEventListener('click', () => zoomCenter(zoom / 1.25));
+$('#zFit').addEventListener('click', fit);
+$('#z1').addEventListener('click', () => zoomCenter(1));
+$('#pickBtn').addEventListener('click', () => $('#fileIn').click());
+$('#newBtn').addEventListener('click', () => $('#fileIn').click());
+$('#fileIn').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; openFile(f); });
+stageEl.addEventListener('dragover', (e) => { e.preventDefault(); stageEl.classList.add('over'); });
+stageEl.addEventListener('dragleave', () => stageEl.classList.remove('over'));
+stageEl.addEventListener('drop', (e) => { e.preventDefault(); stageEl.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) openFile(f); });
+window.addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/')); if (f) openFile(f); });
+
+// pointer: brush, click-select, pan, pinch
+stageEl.addEventListener('pointerdown', (e) => {
+  if (!W || e.target !== cv) return;
+  cv.setPointerCapture(e.pointerId);
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 2) {
+    if (stroke) endStroke();
+    const [a, b] = [...ptrs.values()];
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, zoom, ox, oy }; drag = null; return;
+  }
+  if (ptrs.size > 2) return;
+  if (tool === 'move' || spaceDown || e.button === 1) { drag = { x: e.clientX, y: e.clientY, ox, oy }; stageEl.style.cursor = 'grabbing'; return; }
+  if (e.button !== 0 || busy) return;
+  const P = toImg(e);
+  if (isBrush(tool)) startStroke(P);
+  else if (tool === 'add' || tool === 'remove') samApply(P);
+});
+stageEl.addEventListener('pointermove', (e) => {
+  if (!W) return;
+  if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && ptrs.size >= 2) {
+    const [a, b] = [...ptrs.values()], r = stageEl.getBoundingClientRect();
+    const z = clamp(pinch.zoom * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d), Math.min(fitZ, 1) * 0.25, 32);
+    const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top, px = pinch.mx - r.left, py = pinch.my - r.top;
+    ox = mx - (px - pinch.ox) * (z / pinch.zoom); oy = my - (py - pinch.oy) * (z / pinch.zoom); zoom = z;
+    userZoomed = true; zoomLabel(); requestRender(); return;
+  }
+  if (drag) { ox = drag.ox + e.clientX - drag.x; oy = drag.oy + e.clientY - drag.y; userZoomed = true; requestRender(); return; }
+  const P = toImg(e);
+  cursor = { x: P.sx, y: P.sy };
+  if (stroke) { extendStroke(P); return; }
+  if (isBrush(tool)) requestRender();
+  else if ((tool === 'add' || tool === 'remove') && e.pointerType === 'mouse') samHover(P);
+});
+const endPtr = (e) => {
+  ptrs.delete(e.pointerId);
+  if (ptrs.size < 2) pinch = null;
+  if (drag && ptrs.size === 0) { drag = null; stageEl.style.cursor = tool === 'move' ? 'grab' : isBrush(tool) ? 'none' : 'crosshair'; }
+  if (stroke && ptrs.size === 0) endStroke();
+};
+stageEl.addEventListener('pointerup', endPtr);
+stageEl.addEventListener('pointercancel', endPtr);
+stageEl.addEventListener('pointerleave', () => { cursor = null; sam.show = false; requestRender(); });
+stageEl.addEventListener('wheel', (e) => {
+  if (!W) return; e.preventDefault();
+  const r = stageEl.getBoundingClientRect();
+  zoomAt(zoom * Math.exp(-clamp(e.deltaY, -100, 100) * (e.ctrlKey ? 0.01 : 0.0018)), e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
+
+// keyboard
+window.addEventListener('keydown', (e) => {
+  const t = e.target, typing = t && (t.tagName === 'INPUT' && t.type !== 'range' && t.type !== 'checkbox' || t.tagName === 'TEXTAREA');
+  if (typing || !W) return;
+  const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+  if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if (mod && k === 'y') { e.preventDefault(); redo(); return; }
+  if (mod) return;
+  if (e.key === ' ' && (t === document.body || t === cv)) { e.preventDefault(); if (!spaceDown) { spaceDown = true; stageEl.style.cursor = 'grab'; } return; }
+  const map = { a: 'add', x: 'remove', f: 'refine', b: 'keep', e: 'erase', v: 'move' };
+  if (map[k]) { setTool(map[k]); return; }
+  if (k === '[') setSize(brushPx / 1.2);
+  else if (k === ']') setSize(brushPx * 1.2);
+  else if (k === 'o') setView(view === 'overlay' ? 'result' : 'overlay');
+  else if (k === '0') fit();
+  else if (k === '1') zoomCenter(1);
+  else if (k === 'escape') { $('#dlg').hidden = true; sam.show = false; requestRender(); }
+});
+window.addEventListener('keyup', (e) => { if (e.key === ' ') { spaceDown = false; setTool(tool); } });
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', requestRender);
+new MutationObserver(requestRender).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+// ---------- quality and engine ----------
+const SIZE = (k) => Math.round((PACKS[k].bytes + PACKS[gpuOn() ? 'rtGpu' : 'rtWasm'].bytes) / 1e6);
+function engineNote() {
+  const gpu = gpuOn(), k = model();
+  $('#qualityBox').hidden = gpu;
+  for (const b of $$('[data-q]')) b.setAttribute('aria-pressed', String(b.dataset.q === k));
+  let t = gpu ? 'Runs on your GPU' + (engine.gpu ? ' (' + engine.gpu.slice(0, 40) + ')' : '') + ' with the most accurate model, usually in 1 to 5 seconds a photo. '
+    : (engine.fallback ? 'Running on the CPU because the GPU could not run the model. ' : 'This browser gives no GPU access, so it runs on the CPU. ')
+      + (k === 'birefnet' ? 'Best is the most accurate and takes about 2 to 3 times as long as Fast. ' : 'Fast usually takes 10 to 20 seconds a photo; Best is more accurate but about 2 to 3 times slower. ');
+  t += 'First use downloads ' + SIZE(k) + ' MB once; after that it loads from this device.';
+  $('#engineNote').textContent = t;
+}
+function setQuality(k, save) {
+  engine.quality = k;
+  if (save) { try { localStorage.setItem('cutout-quality', k); } catch (e) { /* storage blocked */ } }
+  engineNote();
+  if (intent.done) warmCutout().catch(() => {});
+}
+for (const b of $$('[data-q]')) b.addEventListener('click', () => setQuality(b.dataset.q, true));
+engineReady.then(async () => {
+  let saved = null; try { saved = localStorage.getItem('cutout-quality'); } catch (e) { /* storage blocked */ }
+  setQuality(saved === 'birefnet' ? saved : 'rmbg', false);
+  // If the models are already stored on this device, start the engine now: it costs no download.
+  try {
+    const keys = [spec(model()).key, runtimeSpec().key];
+    const have = await MW.call('probe', { keys });
+    if (have.length === keys.length) intent();
+  } catch (e) { /* no storage */ }
+});
+// Signals that a photo is coming: start loading while the person picks it.
+$('#pickBtn').addEventListener('pointerdown', intent);
+$('#newBtn').addEventListener('pointerdown', intent);
+stageEl.addEventListener('dragenter', intent);
+
+setTool('add'); updateUI();
+// Test hook: lets an automated check drive the page without a file picker.
+window.__cutout = { openFile, runAuto, samApply, encodePNG, setTool, setQuality, state: () => ({ W, H, hasCut, busy, auto: autoRunning, sam: sam.state, hist: hist.length, engine: { ...engine }, lastRun }), mask: () => mask, raw: () => raw };
+}
+</script>
+</body>
+</html>
